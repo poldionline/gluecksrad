@@ -20,7 +20,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;overflow:hidden}
-body{position:fixed;inset:0;font-family:Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);
+body{-webkit-touch-callout:none;position:fixed;inset:0;font-family:Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);
   display:flex}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -123,6 +123,15 @@ h1{margin:0;font-size:28px;letter-spacing:-.03em;font-weight:800}
 .snd{right:auto;left:16px;font-size:20px}
 select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 12px;width:100%}
 #vSet .card.audio{gap:12px}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);padding:20px;width:min(440px,calc(100vw - 32px));max-height:85vh;box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h2{margin:0 0 10px;font-size:20px}
+dialog input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+dialog .row{margin-top:14px}
+.rg{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.rg span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rg select{width:auto;flex:none;padding:7px 8px}
+#vSet h1{user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .fsb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 body.fsm aside{display:none}
 body.fsm .fsb svg{transform:rotate(45deg)}
@@ -193,7 +202,7 @@ body.fsm .fsb svg{transform:rotate(45deg)}
   </section>
 
   <section class="view" id="vSet">
-    <h1>Einstellungen</h1>
+    <h1 id="setH">Einstellungen</h1>
     <div class="card">
       <h3>Akzentfarbe</h3>
       <div class="sw" id="sw"></div>
@@ -237,6 +246,24 @@ body.fsm .fsb svg{transform:rotate(45deg)}
   </section>
 </main>
 
+<dialog id="sec">
+  <form id="secLock">
+    <h2>Code eingeben</h2>
+    <input type="password" id="secPin" inputmode="numeric" autocomplete="off" aria-label="Code">
+    <p class="hint" id="secErr"></p>
+    <div class="row"><button class="go">Öffnen</button><button type="button" class="sec secX">Abbrechen</button></div>
+  </form>
+  <div id="secMenu" hidden>
+    <h2>Geheimmenü</h2>
+    <p class="hint" id="secInfo"></p>
+    <div id="secList"></div>
+    <p class="hint">„Als Nächstes“ gilt einmal. Mehrere werden in der Reihenfolge gezogen, in der du sie auswählst. Sind nur noch gesperrte Namen im Rad, wird trotzdem einer von ihnen gezogen.</p>
+    <h3 style="margin-top:14px">Code ändern</h3>
+    <input type="password" id="secNew" autocomplete="new-password" placeholder="Neuer Code (mind. 4 Zeichen)" aria-label="Neuer Code">
+    <div class="row"><button class="sec" id="secSave">Code speichern</button><button class="sec" id="secReset">Alles zurücksetzen</button><button class="go secX">Schließen</button></div>
+  </div>
+</dialog>
+
 <script>
 (()=>{
 const $=s=>document.querySelector(s), TAU=Math.PI*2;
@@ -244,7 +271,7 @@ const SWATCHES=["#6366f1","#0ea5e9","#10b981","#f59e0b","#f43f5e","#a855f7","#14
 const KEY="gluecksrad-v2";
 
 /* ---------- State ---------- */
-let S={lists:{"Startliste":[]},active:"Startliste",dur:6,accent:SWATCHES[0],autoHide:true,view:"vRad",draft:"",music:true,sfx:true,mute:false,track:"kanon",volM:50,volS:70};
+let S={lists:{"Startliste":[]},active:"Startliste",dur:6,accent:SWATCHES[0],autoHide:true,view:"vRad",draft:"",music:true,sfx:true,mute:false,track:"kanon",volM:50,volS:70,pin:"1234"};
 try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&r.lists&&Object.keys(r.lists).length)S={...S,...r};}catch(e){}
 if(!S.lists[S.active])S.active=Object.keys(S.lists)[0];
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
@@ -512,12 +539,20 @@ const Snd=(()=>{
 /* ---------- Spin ---------- */
 // Gleichmäßig verzögerte Drehung: v(t) = v0·(1 − t/T), also linear bis genau 0.
 const V0=14;                      // rad/s: ungefähres Starttempo
+// Auswahl: zuerst „Als Nächstes“, sonst Zufall ohne gesperrte Namen
+function choose(vis){
+  const want=vis.map((e,k)=>({e,k})).filter(x=>x.e.next).sort((a,b)=>a.e.next-b.e.next);
+  if(want.length)return want[0].k;
+  let pool=vis.map((e,k)=>k).filter(k=>!vis[k].never);
+  if(!pool.length)pool=vis.map((e,k)=>k);
+  return pool[Math.floor(Math.random()*pool.length)];
+}
 function spin(){
   const vis=visible();
   if(spinning||!vis.length)return;
   spinning=true;$("#win").innerHTML="";updateButtons();Snd.spinStart();
   let lastSlice=-1;
-  const n=vis.length,s=TAU/n,pos=Math.floor(Math.random()*n);
+  const n=vis.length,s=TAU/n,pos=choose(vis);
   const T=Math.max(1,S.dur);                 // Sekunden
   const jitter=(Math.random()-.5)*s*.7;
   const goal=((-(pos+.5)*s+jitter)%TAU+TAU)%TAU;
@@ -543,6 +578,7 @@ function finish(w){
   $("#win strong").textContent=w.name;
   clearTimeout(winT);winT=setTimeout(()=>{$("#win").innerHTML=""},4500);
   setTimeout(()=>{
+    if(entries()[w.i])delete entries()[w.i].next;
     if(S.autoHide&&entries()[w.i])entries()[w.i].hidden=true;
     save();spinning=false;draw();renderAll();
   },1000);
@@ -825,6 +861,66 @@ addEventListener("keydown",e=>{
   if(e.key==="Escape"&&document.body.classList.contains("fsm"))setFS(false);
   if(e.code==="Space"&&$("#vRad").classList.contains("on")&&!/INPUT|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();spin()}
 });
+
+/* ---------- Geheimmenü ---------- */
+const dlg=$("#sec");
+function renderSecret(){
+  $("#secInfo").textContent="Liste „"+S.active+"“"+(entries().length?"":" ist noch leer.");
+  const box=$("#secList");box.innerHTML="";
+  const queue=entries().filter(e=>e.next).sort((a,b)=>a.next-b.next);
+  entries().forEach(e=>{
+    const row=document.createElement("div");row.className="rg";
+    const t=document.createElement("span");t.textContent=e.name;
+    const sel=document.createElement("select");sel.setAttribute("aria-label",e.name);
+    [["","Normal"],["next",e.next?"Als Nächstes ("+(queue.indexOf(e)+1)+".)":"Als Nächstes"],["never","Nie ziehen"]].forEach(([v,l])=>sel.add(new Option(l,v)));
+    sel.value=e.never?"never":e.next?"next":"";
+    sel.onchange=()=>{
+      if(spinning)return renderSecret();
+      delete e.never;delete e.next;
+      if(sel.value==="never")e.never=true;
+      if(sel.value==="next")e.next=Math.max(0,...entries().map(x=>x.next||0))+1;
+      save();renderSecret();
+    };
+    row.append(t,sel);box.append(row);
+  });
+}
+function openSecret(){
+  $("#secLock").hidden=false;$("#secMenu").hidden=true;
+  $("#secPin").value="";$("#secNew").value="";$("#secErr").textContent="";
+  dlg.showModal();$("#secPin").focus();
+}
+// 5× schnell auf die Überschrift „Einstellungen“ tippen
+let taps=0,tapT=0;
+$("#setH").onclick=()=>{clearTimeout(tapT);tapT=setTimeout(()=>taps=0,1200);if(++taps>=5){taps=0;openSecret()}};
+$("#secLock").onsubmit=e=>{
+  e.preventDefault();
+  if($("#secPin").value!==S.pin){$("#secErr").textContent="Falscher Code.";$("#secPin").value="";return}
+  $("#secLock").hidden=true;$("#secMenu").hidden=false;renderSecret();
+};
+// Tastenkombination: Alt/⌥ + Shift + G (auch mit iPad-Tastatur)
+addEventListener("keydown",e=>{
+  if(e.altKey&&e.shiftKey&&e.code==="KeyG"){e.preventDefault();if(!dlg.open)openSecret()}
+});
+// Ohne Tastatur: zwei Finger ca. 1,5 s ruhig auf den Bildschirm halten
+let holdT=0,start=[];
+const cancelHold=()=>clearTimeout(holdT);
+addEventListener("touchstart",e=>{
+  cancelHold();
+  if(e.touches.length!==2||dlg.open)return;
+  start=[...e.touches].map(t=>[t.clientX,t.clientY]);
+  holdT=setTimeout(openSecret,1500);
+},{passive:true});
+addEventListener("touchmove",e=>{
+  if([...e.touches].some((t,i)=>!start[i]||Math.hypot(t.clientX-start[i][0],t.clientY-start[i][1])>25))cancelHold();
+},{passive:true});
+["touchend","touchcancel"].forEach(n=>addEventListener(n,cancelHold));
+document.querySelectorAll(".secX").forEach(b=>b.onclick=()=>dlg.close());
+$("#secSave").onclick=()=>{
+  const v=$("#secNew").value.trim();
+  if(v.length<4){$("#secInfo").textContent="Der Code braucht mindestens 4 Zeichen.";return}
+  S.pin=v;save();$("#secNew").value="";$("#secInfo").textContent="Neuer Code gespeichert.";
+};
+$("#secReset").onclick=()=>{if(spinning)return;entries().forEach(e=>{delete e.never;delete e.next});save();renderSecret()};
 
 /* ---------- Ton-Bedienung ---------- */
 function renderSound(){
