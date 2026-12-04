@@ -205,14 +205,15 @@ body.fsm .fsb svg{transform:rotate(45deg)}
     </div>
     <div class="card audio">
       <h3 style="margin:0">Ton</h3>
-      <label class="tg"><input type="checkbox" id="musT"><span>Nervige Hintergrundmusik<small>Dudelt, solange nicht gedreht wird.</small></span></label>
+      <label class="tg"><input type="checkbox" id="musT"><span>Hintergrundmusik<small>Läuft in Dauerschleife, solange nicht gedreht wird.</small></span></label>
       <select id="track" aria-label="Hintergrundmusik auswählen">
-        <option value="mix">Alle abwechselnd (maximal nervig)</option>
-        <option value="eis">Kaputter Eiswagen</option>
-        <option value="ente">Quietsche-Ente</option>
-        <option value="alarm">Wecker-Disco</option>
-        <option value="fahr">Fahrstuhl des Grauens</option>
+        <option value="kanon">Warteschleife: Pachelbel, Kanon in D</option>
+        <option value="nacht">Mozart, Eine kleine Nachtmusik</option>
+        <option value="elise">Beethoven, Für Elise</option>
+        <option value="own">Eigene Datei (MP3)</option>
       </select>
+      <div class="row"><button class="sec" id="ownBtn">Eigene Musik laden</button><input type="file" id="ownIn" accept="audio/*,.mp3,.m4a" hidden></div>
+      <div class="hint" id="ownS" style="margin:0"></div>
       <label>Lautstärke Musik<input type="range" id="volM" min="0" max="100"></label>
       <label class="tg"><input type="checkbox" id="sfxT"><span>Soundeffekte<small>Klicks, Drehmusik, Ticken und Gewinner-Fanfare.</small></span></label>
       <label>Lautstärke Effekte<input type="range" id="volS" min="0" max="100"></label>
@@ -243,7 +244,7 @@ const SWATCHES=["#6366f1","#0ea5e9","#10b981","#f59e0b","#f43f5e","#a855f7","#14
 const KEY="gluecksrad-v2";
 
 /* ---------- State ---------- */
-let S={lists:{"Startliste":[]},active:"Startliste",dur:6,accent:SWATCHES[0],autoHide:true,view:"vRad",draft:"",music:true,sfx:true,mute:false,track:"mix",volM:50,volS:70};
+let S={lists:{"Startliste":[]},active:"Startliste",dur:6,accent:SWATCHES[0],autoHide:true,view:"vRad",draft:"",music:true,sfx:true,mute:false,track:"kanon",volM:50,volS:70};
 try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&r.lists&&Object.keys(r.lists).length)S={...S,...r};}catch(e){}
 if(!S.lists[S.active])S.active=Object.keys(S.lists)[0];
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
@@ -355,7 +356,7 @@ matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
 
 /* ---------- Ton (alles live erzeugt, keine Audiodateien) ---------- */
 const Snd=(()=>{
-  let ac,musBus,sfxBus,noiseBuf,loop=null,mode="bg",backT=0,lastTick=0;
+  let own=null,ownSrc=null,ac,musBus,sfxBus,noiseBuf,loop=null,mode="bg",backT=0,lastTick=0;
   const hz=m=>440*Math.pow(2,(m-69)/12);
   function init(){
     if(ac)return true;
@@ -388,59 +389,79 @@ const Snd=(()=>{
     s.connect(f);f.connect(g);g.connect(bus);s.start(t,Math.random()*.5,len);
   }
 
-  /* Hintergrund-Stücke: [Schrittlänge in s, Schritte, Funktion je Schritt] */
+  /* Echte Stücke (gemeinfrei). Noten als "Ton:Länge in Sechzehnteln", r = Pause */
+  const PC={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  const parse=str=>{let at=0;const ev=[];str.trim().split(/\s+/).forEach(x=>{
+    const [n,d]=x.split(":");
+    if(n!=="r"){const m=n.match(/^([A-G])(#|b)?(\d)$/);ev.push({at,d:+d,midi:12*(+m[3]+1)+PC[m[1]]+(m[2]==="#"?1:m[2]?-1:0)})}
+    at+=+d});return{ev,len:at}};
+  // weicher E-Piano-/Bass-Klang
+  function note(bus,t,midi,len,vol,harm){
+    [[1,1],[2,harm],[3,harm*.35]].forEach(([k,a])=>{
+      if(!a)return;
+      const o=ac.createOscillator(),g=ac.createGain();
+      o.type="sine";o.frequency.value=hz(midi)*k;
+      g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol*a,t+.012);
+      g.gain.exponentialRampToValueAtTime(vol*a*.35,t+len*.8);g.gain.exponentialRampToValueAtTime(0.0001,t+len+.15);
+      o.connect(g);g.connect(bus);o.start(t);o.stop(t+len+.17);
+    });
+  }
+  // Stück bauen: Melodie, Bass, Begleitakkorde und leises Schlagzeug
+  function song(bpm,mel,bass,chords,drums){
+    const step=60/bpm/4,M=parse(mel),B=parse(bass),C=chords.map(([d,ns])=>({d,ns:ns?parse(ns.split(" ").map(n=>n+":1").join(" ")).ev.map(e=>e.midi):[]}));
+    let at=0;C.forEach(c=>{c.at=at;at+=c.d});
+    return[step,M.len,(bus,t,i)=>{
+      M.ev.forEach(e=>{if(e.at===i)note(bus,t,e.midi,e.d*step,.2,.3)});
+      B.ev.forEach(e=>{if(e.at===i%B.len)note(bus,t,e.midi,e.d*step,.2,.15)});
+      C.forEach(c=>{if(i%at>=c.at&&i%at<c.at+c.d&&(i%at-c.at)%4===2)c.ns.forEach(n=>note(bus,t,n,step*1.6,.045,.2))});
+      if(drums){if(i%4===2)noise(bus,t,.05,.05,8000);if(i%8===0)tone(bus,t,43,.12,"sine",.2,31)}
+    }];
+  }
   const TRACKS={
-    eis:[.14,32,(b,t,i)=>{
-      const m=[84,88,91,88,84,88,91,0,89,86,83,86,89,86,83,0,84,88,91,96,95,91,88,0,86,89,93,89,95,0,96,0][i];
-      if(m){tone(b,t,m,.2,"square",.12);tone(b,t,m+.45,.2,"square",.08)}   // absichtlich verstimmt
-      if(i%2===0)tone(b,t,i%4?55:48,.12,"triangle",.3);
-    }],
-    ente:[.16,32,(b,t,i)=>{
-      const m=[72,72,79,0,72,72,80,0,72,72,79,77,76,74,73,0,74,74,81,0,74,74,82,0,84,83,82,81,80,79,78,0][i];
-      if(m)tone(b,t,m,.15,"sawtooth",.14,m+(i%8===6?-7:3),18);
-      if(i%8===7)tone(b,t,60,.16,"sine",.3,96);                           // Boing
-      if(i%2)noise(b,t,.04,.1,6000);
-    }],
-    alarm:[.11,32,(b,t,i)=>{
-      if(i<24){if(i%2===0)tone(b,t,i%4?94:89,.1,"square",.1)}
-      else tone(b,t,72+(i-24)*3,.1,"square",.12);
-      if(i%4===0)tone(b,t,45,.14,"sine",.5,24);
-      if(i%4===2)noise(b,t,.09,.25,2000);
-    }],
-    fahr:[.24,32,(b,t,i)=>{
-      const m=[76,0,79,77,76,0,72,0,74,0,77,76,74,0,71,0,72,0,76,74,72,0,69,0,71,73,74,75,76,77,78,0][i];
-      if(m)tone(b,t,m,.4,"sine",.22,null,7);
-      if(i%4===0)tone(b,t,[48,50,45,43][(i/8)|0],.3,"triangle",.3);
-      if(i%4===2)[64,67,71].forEach(n=>tone(b,t,n+(i>23?1:0),.18,"triangle",.07));
-    }]
+    // Pachelbel: Kanon in D
+    kanon:song(76,
+      "F#5:8 E5:8 D5:8 C#5:8 B4:8 A4:8 B4:8 C#5:8 D5:8 C#5:8 B4:8 A4:8 G4:8 F#4:8 G4:8 E4:8 "+
+      "D4:4 F#4:4 A4:4 G4:4 F#4:4 D4:4 F#4:4 E4:4 D4:4 B3:4 D4:4 A4:4 G4:4 B4:4 A4:4 G4:4",
+      "D3:8 A2:8 B2:8 F#2:8 G2:8 D2:8 G2:8 A2:8",
+      [[8,"D4 F#4 A4"],[8,"C#4 E4 A4"],[8,"D4 F#4 B4"],[8,"C#4 F#4 A4"],[8,"D4 G4 B4"],[8,"D4 F#4 A4"],[8,"D4 G4 B4"],[8,"C#4 E4 A4"]],true),
+    // Mozart: Eine kleine Nachtmusik (Anfang)
+    nacht:song(128,
+      "G5:4 r:2 D5:2 G5:4 r:2 D5:2 G5:2 D5:2 G5:2 B5:2 D6:4 r:4 C6:4 r:2 A5:2 C6:4 r:2 A5:2 C6:2 A5:2 F#5:2 A5:2 D5:4 r:4",
+      "G3:4 r:4 G3:4 r:4 G3:4 G3:4 G3:4 r:4 D3:4 r:4 D3:4 r:4 D3:4 D3:4 D3:4 r:4",
+      [[32,"B3 D4 G4"],[32,"C4 D4 F#4"]],false),
+    // Beethoven: Für Elise
+    elise:song(70,
+      "E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 r:1 C4:1 E4:1 A4:1 B4:2 r:1 E4:1 G#4:1 B4:1 C5:2 r:1 E4:1 "+
+      "E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 r:1 C4:1 E4:1 A4:1 B4:2 r:1 E4:1 C5:1 B4:1 A4:4 r:2",
+      "r:8 A2:1 E3:1 A3:1 r:3 E2:1 E3:1 G#3:1 r:3 A2:1 E3:1 A3:1 r:9 A2:1 E3:1 A3:1 r:3 E2:1 E3:1 G#3:1 r:3 A2:1 E3:1 A3:1 r:3",
+      [[64,""]],false)
   };
-  /* Drehmusik: hektisch, steigt Stufe für Stufe */
-  const SPIN=[.095,128,(b,t,i)=>{
-    const up=(i/16)|0, arp=[0,3,7,12][i%4];
-    tone(b,t,64+up+arp,.09,"square",.1);
-    if(i%2===0)tone(b,t,40+up+(i%4?12:0),.1,"sawtooth",.16);
-    noise(b,t,.05,i%4===2?.22:.07,i%4===2?1800:7000);
-    if(i%8===0)tone(b,t,36,.15,"sine",.5,24);
-  }];
+  /* Drehmusik: Offenbach, Can-Can */
+  const SPIN=song(150,
+    "C5:8 D5:2 F5:2 E5:2 D5:2 G5:4 G5:4 G5:2 A5:2 E5:2 F5:2 D5:4 D5:4 D5:2 F5:2 E5:2 D5:2 C5:2 C6:2 B5:2 A5:2 G5:2 F5:2 E5:2 D5:2",
+    "C3:4 G2:4",
+    [[8,"E4 G4 C5"]],true);
 
   function stopLoop(){
     if(!loop)return;
     clearInterval(loop.id);
+    if(loop.own)own.pause();
     const g=loop.bus;g.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>g.disconnect(),200);
     loop=null;
   }
   function startLoop(kind){
     stopLoop();
+    if(kind==="bg"&&S.track==="own"&&own){
+      loop={kind,bus:ac.createGain(),own:true};own.play().catch(()=>{loop=null});return;
+    }
     const bus=ac.createGain();bus.connect(kind==="spin"?sfxBus:musBus);
-    const names=Object.keys(TRACKS);
-    let n=kind==="spin"?0:Math.max(0,names.indexOf(S.track)),step=0,next=ac.currentTime+.05,rounds=0;
-    if(kind==="bg"&&S.track==="mix")n=Math.floor(Math.random()*names.length);
+    let step=0,next=ac.currentTime+.05;
     const run=()=>{
       if(next<ac.currentTime)next=ac.currentTime+.05;
       while(next<ac.currentTime+.2){
-        const [len,count,play]=kind==="spin"?SPIN:TRACKS[names[n]];
+        const [len,count,play]=kind==="spin"?SPIN:TRACKS[S.track]||TRACKS.kanon;
         play(bus,next,step);next+=len;
-        if(++step>=count){step=0;if(kind==="bg"&&S.track==="mix"&&++rounds%2===0)n=(n+1)%names.length}
+        if(++step>=count)step=0;
       }
     };
     loop={kind,bus,id:setInterval(run,40)};run();
@@ -460,8 +481,15 @@ const Snd=(()=>{
   }
   const fx=f=>{if(!S.sfx||S.mute||!init())return;if(ac.state!=="running")ac.resume().catch(()=>{});f(sfxBus,ac.currentTime+.01)};
 
+  function setOwn(blob){
+    if(!init())return;
+    stopLoop();
+    if(!own){own=new Audio();own.loop=true;ownSrc=ac.createMediaElementSource(own);ownSrc.connect(musBus)}
+    else URL.revokeObjectURL(own.src);
+    own.src=URL.createObjectURL(blob);sync(true);
+  }
   return{
-    unlock,sync,volumes,
+    unlock,sync,volumes,setOwn,
     spinStart(){clearTimeout(backT);mode="spin";unlock();sync();fx((b,t)=>tone(b,t,48,.4,"sawtooth",.25,84))},
     tick(){const now=performance.now();if(now-lastTick<55)return;lastTick=now;fx((b,t)=>{tone(b,t,96,.03,"square",.16,84);noise(b,t,.02,.25,4000)})},
     win(){
@@ -831,6 +859,22 @@ document.addEventListener("click",e=>{
 },true);
 document.addEventListener("change",e=>{if(e.target.type==="checkbox")setTimeout(()=>Snd.toggle(e.target.checked))});
 $("#addIn").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!$("#addBtn").disabled)Snd.add()},true);
+if(!["kanon","nacht","elise","own"].includes(S.track))S.track="kanon";
+// eigene Musikdatei im Browser merken (IndexedDB)
+const idb=(mode,fn)=>new Promise((res,rej)=>{
+  const o=indexedDB.open("gluecksrad-musik",1);
+  o.onupgradeneeded=()=>o.result.createObjectStore("f");o.onerror=rej;
+  o.onsuccess=()=>{const tx=o.result.transaction("f",mode),r=fn(tx.objectStore("f"));tx.oncomplete=()=>{o.result.close();res(r.result)};tx.onerror=rej};
+});
+let ownFile=null;
+const ownInfo=()=>{$("#ownS").textContent=ownFile?"Geladen: "+ownFile.name:"Noch keine eigene Datei geladen."};
+$("#ownBtn").onclick=()=>$("#ownIn").click();
+$("#ownIn").onchange=e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  ownFile=f;S.track="own";S.music=true;S.mute=false;save();renderSound();ownInfo();Snd.setOwn(f);
+  idb("readwrite",s=>s.put(f,"musik")).catch(()=>{});
+};
+idb("readonly",s=>s.get("musik")).then(f=>{if(f&&!ownFile){ownFile=f;Snd.setOwn(f)}ownInfo()}).catch(ownInfo);
 renderSound();
 
 /* ---------- Automatische lokale Speicherung ---------- */
