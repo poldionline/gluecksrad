@@ -510,8 +510,8 @@ const Snd=(()=>{
 })();
 
 /* ---------- Spin ---------- */
-// Geschwindigkeitsverlauf: schneller Start, langes Ausrollen, aber nie langsamer als VEND (Rad bleibt sichtbar in Bewegung).
-const VEND=0.22, V0=16;           // rad/s: Mindest-Kriechtempo (~13°/s) und Starttempo
+// Gleichmäßig verzögerte Drehung: v(t) = v0·(1 − t/T), also linear bis genau 0.
+const V0=14;                      // rad/s: ungefähres Starttempo
 function spin(){
   const vis=visible();
   if(spinning||!vis.length)return;
@@ -519,23 +519,16 @@ function spin(){
   let lastSlice=-1;
   const n=vis.length,s=TAU/n,pos=Math.floor(Math.random()*n);
   const T=Math.max(1,S.dur);                 // Sekunden
-  const tau=Math.min(1,T*.08), T1=T-tau;     // Hauptphase + sanftes Abstoppen am Ende
-  const p=2+T/12;                            // je länger, desto stärker das Abbremsen
   const jitter=(Math.random()-.5)*s*.7;
   const goal=((-(pos+.5)*s+jitter)%TAU+TAU)%TAU;
   const delta=(((goal-angle)%TAU)+TAU)%TAU;
-  const base=VEND*(T1+tau/2);
-  const want=base+(V0-VEND)*T1/(p+1);
-  const rot=Math.max(1,Math.round((want-delta)/TAU));
+  const rot=Math.max(1,Math.round((V0*T/2-delta)/TAU));
   const total=rot*TAU+delta;
-  const v0=VEND+(total-base)*(p+1)/T1;       // Starttempo, damit genau total erreicht wird
-  const A=(v0-VEND)*T1/(p+1);
-  const P1=t=>VEND*t+A*(1-Math.pow(1-t/T1,p+1));
-  const E1=P1(T1);
-  const pos_t=t=>{if(t<=T1)return P1(t);const u=t-T1;return E1+VEND*u-VEND*u*u/(2*tau)};
+  const v0=2*total/T;                        // so endet das Rad nach T Sekunden genau am Ziel
+  const pos_t=t=>v0*t-v0*t*t/(2*T);
   const a0=angle,t0=performance.now();
   const frame=now=>{
-    const t=Math.min((now-t0)/1000,T);
+    const t=Math.max(0,Math.min((now-t0)/1000,T));
     angle=a0+pos_t(t);draw();
     const slice=Math.floor(((-angle%TAU)+TAU)%TAU/s);
     if(slice!==lastSlice){if(lastSlice>=0)Snd.tick();lastSlice=slice}
@@ -797,7 +790,7 @@ function renderStatus(){
 }
 function renderDur(){
   $("#dur").value=S.dur;$("#durL").textContent=S.dur+" s";
-  $("#durH").textContent=S.dur>=30?"Das Rad wird zum Ende hin sehr langsam, dreht aber immer sichtbar weiter.":S.dur>=12?"Langes, spannendes Ausrollen.":"Kurzer Dreh.";
+  $("#durH").textContent="Die Geschwindigkeit nimmt gleichmäßig (linear) ab, bis das Rad stehen bleibt.";
 }
 $("#dur").oninput=e=>{S.dur=+e.target.value;save();renderDur()};
 function renderAll(){
